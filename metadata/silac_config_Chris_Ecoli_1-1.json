@@ -1,0 +1,25 @@
+{
+  "silac_mode": "diplex",
+  "channel_count": 2,
+  "ffm_labels": "[][Lys8,Arg10]",
+  "channels": [
+    {
+      "name": "light",
+      "lysine": null,
+      "arginine": null
+    },
+    {
+      "name": "heavy",
+      "lysine": "Lys8",
+      "arginine": "Arg10"
+    }
+  ],
+  "comet_label_modifications": [
+    "Label:13C(6)15N(2) (K)",
+    "Label:13C(6)15N(4) (R)"
+  ],
+  "comet_label_binary_groups": [
+    1,
+    1
+  ]
+}

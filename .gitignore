@@ -1,0 +1,26 @@
+# Large/raw MS data
+data/
+db/
+
+# Generated pipeline outputs
+results/
+work/
+
+# Benchmark/generated output
+ratio_benchmark.txt
+
+# Common temporary/log files
+*.log
+*.tmp
+*.temp
+*.out
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Editor/OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

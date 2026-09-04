@@ -1,0 +1,34 @@
+{
+  "silac_mode": "triplex",
+  "channel_count": 3,
+  "ffm_labels": "[][Lys4,Arg6][Lys8,Arg10]",
+  "channels": [
+    {
+      "name": "light",
+      "lysine": null,
+      "arginine": null
+    },
+    {
+      "name": "medium",
+      "lysine": "Lys4",
+      "arginine": "Arg6"
+    },
+    {
+      "name": "heavy",
+      "lysine": "Lys8",
+      "arginine": "Arg10"
+    }
+  ],
+  "comet_label_modifications": [
+    "Label:2H(4) (K)",
+    "Label:13C(6) (R)",
+    "Label:13C(6)15N(2) (K)",
+    "Label:13C(6)15N(4) (R)"
+  ],
+  "comet_label_binary_groups": [
+    1,
+    1,
+    2,
+    2
+  ]
+}
