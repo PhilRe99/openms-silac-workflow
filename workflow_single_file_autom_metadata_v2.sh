@@ -5,9 +5,9 @@ set -euo pipefail
 #   bash workflow_single_file_autom_metadata_v2.sh \
 #     <input.mzML> <database.fasta> <silac_metadata.tsv>
 
-# -----------------------------
-# Input arguments
-# -----------------------------
+#bash workflow_single_file_autom_metadata_v2.sh   data/mzml/Chris_Ecoli_1-2-4.mzML   db/ecoli_k12_uniprot_reviewed.fasta   metadata/silac_labels_triplex.tsv
+
+#Input args
 if [[ $# -ne 3 ]]; then
     echo "Usage: $0 <input.mzML> <database.fasta> <silac_metadata.tsv>" >&2
     exit 1
@@ -17,9 +17,7 @@ INPUT_MZML="$1"
 FASTA_DB="$2"
 SILAC_METADATA="$3"
 
-# -----------------------------
-# Validate external inputs
-# -----------------------------
+#Validate args present and filetypes
 if [[ ! -f "$INPUT_MZML" ]]; then
     echo "ERROR: Input mzML not found: $INPUT_MZML" >&2
     exit 1
@@ -45,15 +43,15 @@ if [[ "$FASTA_DB" != *.fasta && "$FASTA_DB" != *.fa && "$FASTA_DB" != *.faa ]]; 
     exit 1
 fi
 
-# -----------------------------
-# Derive names for workflow-owned outputs
-# -----------------------------
+
+#Derive names for workflow outputs for dynamic naming
 BASENAME="$(basename "$INPUT_MZML")"
 BASENAME="${BASENAME%.mzML}"
 
 DB_FILENAME="$(basename "$FASTA_DB")"
 DB_BASENAME="${DB_FILENAME%.*}"
 
+#Currently not used, but could be used for QPX output
 QPX_DIR="results/qpx/${BASENAME}"
 
 mkdir -p work metadata results "$QPX_DIR"
@@ -63,9 +61,9 @@ TARGET_DECOY_DB="work/${DB_BASENAME}_target_decoy.fasta"
 EXPERIMENTAL_DESIGN="metadata/experimental_design_${BASENAME}.tsv"
 SILAC_CONFIG="metadata/silac_config_${BASENAME}.json"
 
-# -----------------------------
-# Detect profile vs centroided data
-# -----------------------------
+
+#Detect profile vs centroided data w/ FileInfo
+#If profile, run PeakPickerHiRes to centroid the data if not skip
 FILEINFO_OUTPUT="$(FileInfo -in "$INPUT_MZML")"
 
 if grep -q "Profile (Profile)" <<< "$FILEINFO_OUTPUT"; then
@@ -86,6 +84,7 @@ else
     exit 1
 fi
 
+#print file to be analyzed
 echo "Analysis mzML: $ANALYSIS_MZML"
 
 #########################################################################
@@ -188,9 +187,7 @@ done
 #########################################################################
 
 
-# -----------------------------
-# Create target-decoy database
-# -----------------------------
+#Create target-decoy DB w/ decoys marked w/ prefix "DECOY_"
 DecoyDatabase \
   -in "$FASTA_DB" \
   -out "$TARGET_DECOY_DB" \
@@ -198,9 +195,10 @@ DecoyDatabase \
   -decoy_string_position prefix \
   -method reverse
 
-# -----------------------------
-# Peptide identification
-# -----------------------------
+#Peptide identification w/ defaults, but increased fragment mass tolerance to 0.1 Da
+#for high-res data as same is done in paper. Variable and binary modifications
+#derived from SILAC metadata
+
 CometAdapter \
   -in "$ANALYSIS_MZML" \
   -database "$TARGET_DECOY_DB" \
@@ -208,118 +206,95 @@ CometAdapter \
   -comet_executable /usr/share/OpenMS/THIRDPARTY/Comet/comet.exe \
   -enzyme Trypsin \
   -missed_cleavages 2 \
-  -precursor_mass_tolerance 10 \
-  -precursor_error_units ppm \
   -fragment_mass_tolerance 0.1 \
-  -fragment_error_units Da \
   -instrument high_res \
   -fixed_modifications "Carbamidomethyl (C)" \
   -variable_modifications "${COMET_VARIABLE_MODS[@]}" \
   -binary_modifications "${COMET_BINARY_MODS[@]}" \
-  -isotope_error off \
+  -reindex false \
   -threads 0 \
   -force
 
-# -----------------------------
-# Peptide indexing
-# -----------------------------
+#Peptide indexing as a preparation for Percolator rescoring
+#Decoy string and position must match
+#done instead of cometadapter's reindexing to avoid issues with Percolator
 PeptideIndexer \
   -in "work/${BASENAME}.comet.idXML" \
   -fasta "$TARGET_DECOY_DB" \
   -out "work/${BASENAME}.comet.indexed.idXML" \
   -decoy_string DECOY_ \
-  -decoy_string_position prefix \
-  -enzyme:name Trypsin \
-  -enzyme:specificity full
+  -decoy_string_position prefix
 
-# -----------------------------
-# PSM rescoring
-# -----------------------------
+#PSMFeatureExtractor to extract features from the PSMs for Percolator rescoring
+PSMFeatureExtractor \
+    -in "work/${BASENAME}.comet.indexed.idXML" \
+    -out "work/${BASENAME}.comet.features.idXML"
+
+#PSM rescoring for improved identification and FDR control
 PercolatorAdapter \
-  -in "work/${BASENAME}.comet.indexed.idXML" \
+  -in "work/${BASENAME}.comet.features.idXML" \
   -out "work/${BASENAME}.percolator.idXML" \
   -use_subprocess true \
-  -percolator_executable /usr/share/OpenMS/THIRDPARTY/Percolator/percolator \
-  -peptide_level_fdrs \
-  -score_type q-value \
-  -testFDR 0.01 \
-  -trainFDR 0.01 \
-  -score:fdr 1.0
+  -percolator_executable /usr/share/OpenMS/THIRDPARTY/Percolator/percolator
 
+#IDFilter to filter PSMs at 1% FDR
 IDFilter \
   -in "work/${BASENAME}.percolator.idXML" \
   -out "work/${BASENAME}.percolator.fdr01.idXML" \
   -score:psm 0.01
 
-# -----------------------------
-# SILAC feature detection
-# -----------------------------
+#SILAC feature detection on MS1 level data to find SILAC pairs/triplets
+#default labels are used, but can be modified in the SILAC metadata file
 FeatureFinderMultiplex \
   -in "$ANALYSIS_MZML" \
   -out "work/${BASENAME}.ffm.featureXML" \
   -out_multiplets "work/${BASENAME}.ffm.consensusXML" \
   -out_blacklist "work/${BASENAME}.ffm.blacklist.mzML" \
   -algorithm:labels "$FFM_LABELS" \
-  -algorithm:charge 1:4 \
-  -algorithm:isotopes_per_peptide 3:6 \
-  -algorithm:rt_typical 40 \
-  -algorithm:mz_tolerance 6 \
-  -algorithm:mz_unit ppm \
-  -algorithm:max_nr_labelled_aas 2 \
-  -algorithm:spectrum_type centroid
+  -algorithm:max_nr_labelled_aas 2 
 
-# -----------------------------
-# Identification mapping
-# -----------------------------
+#Identification mapping to map PSMs to detected SILAC features
 IDMapper \
   -in "work/${BASENAME}.ffm.consensusXML" \
   -id "work/${BASENAME}.percolator.fdr01.idXML" \
   -out "work/${BASENAME}.mapped.consensusXML" \
-  -rt_tolerance 5 \
   -mz_tolerance 10 \
-  -mz_measure ppm \
   -mz_reference precursor \
   -consensus:use_subelements \
   -consensus:annotate_ids_with_subelements
 
-# -----------------------------
-# Resolve SILAC multiplex structure
-# -----------------------------
-MultiplexResolver \
+#IDConflictResolver to resolve any remaining ambiguous peptide annotations 
+#check if resolve between features is needed
+IDConflictResolver \
   -in "work/${BASENAME}.mapped.consensusXML" \
+  -out "work/${BASENAME}.id_conflict_resolved.consensusXML" \
+  -resolve_method best_score \
+  -resolve_between_features off
+
+
+#Resolve SILAC multiplex structure to resolve ambiguous peptide annotations and 
+#SILAC multiplex structure since some peptides can be shared between SILAC channels
+MultiplexResolver \
+  -in "work/${BASENAME}.id_conflict_resolved.consensusXML" \
   -in_blacklist "work/${BASENAME}.ffm.blacklist.mzML" \
-  -out "work/${BASENAME}.resolved.consensusXML" \
+  -out "work/${BASENAME}.multiplex_resolved.consensusXML" \
   -out_conflicts "work/${BASENAME}.conflicts.consensusXML" \
   -algorithm:labels "$FFM_LABELS" \
-  -algorithm:max_nr_labelled_aas 2 \
-  -algorithm:mass_tolerance 0.1 \
-  -algorithm:mz_tolerance 10 \
-  -algorithm:rt_tolerance 5
+  -algorithm:max_nr_labelled_aas 2
 
-IDConflictResolver \
-  -in "work/${BASENAME}.resolved.consensusXML" \
-  -out "work/${BASENAME}.conflict_resolved.consensusXML" \
-  -resolve_method best_score \
-  -resolve_between_features highest_intensity
-
-# -----------------------------
-# Protein inference and FDR
-# -----------------------------
+#Protein inference and FDR to infer proteins from the PSMs and control protein-level FDR
+#ProteinInference aggregation vs Epifany/Bayesian inference needs to be investigated further
 ProteinInference \
   -in "work/${BASENAME}.percolator.fdr01.idXML" \
   -out "work/${BASENAME}.proteins.idXML" \
-  -merge_runs all \
   -protein_fdr true \
-  -picked_fdr true \
   -picked_decoy_string DECOY_ \
   -picked_decoy_prefix prefix \
   -Algorithm:score_type q-value \
-  -Algorithm:score_aggregation_method best \
-  -Algorithm:min_peptides_per_protein 2 \
-  -Algorithm:annotate_indistinguishable_groups true \
-  -Algorithm:greedy_group_resolution \
-  -Algorithm:use_shared_peptides true
+  -Algorithm:min_peptides_per_protein 1 \
+  -Algorithm:greedy_group_resolution
 
+#second IDFilter to filter proteins at 1% FDR and remove decoys and unreferenced peptides
 IDFilter \
   -in "work/${BASENAME}.proteins.idXML" \
   -out "work/${BASENAME}.protein_groups.idXML" \
@@ -327,20 +302,19 @@ IDFilter \
   -remove_decoys \
   -delete_unreferenced_peptide_hits
 
-# -----------------------------
-# Protein quantification + QPX
-# -----------------------------
+
+#Protein quantification + QPX to quantify proteins based on the SILAC multiplex structure
+#and generate QPX output (not rn)
 ProteinQuantifier \
-  -in "work/${BASENAME}.conflict_resolved.consensusXML" \
+  -in "work/${BASENAME}.multiplex_resolved.consensusXML" \
   -protein_groups "work/${BASENAME}.protein_groups.idXML" \
   -design "$EXPERIMENTAL_DESIGN" \
-  -method top \
-  -top:N 3 \
-  -top:aggregate median \
-  -fractions:aggregate sum \
+  -top:include_all \
   -peptide_out "results/${BASENAME}.peptides.csv" \
   -out "results/${BASENAME}.proteins.csv" \
-  -mztab "results/${BASENAME}.mzTab" \
-  #-out_qpx "$QPX_DIR"
+  -mztab "results/${BASENAME}.mzTab"
+
+#-out_qpx "$QPX_DIR"
+#-fractions:aggregate sum
 
 echo "done"

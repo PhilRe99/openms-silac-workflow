@@ -1,0 +1,44 @@
+
+===========================================================================
+Chris_Ecoli_1-1
+===========================================================================
+
+K peptides: 207
+  H/L expected= 1.000  observed= 0.992  log2=-0.012  error=  -0.8%  n=207
+      log2 IQR: -0.079 to 0.040
+
+R peptides: 292
+  H/L expected= 1.000  observed= 1.016  log2= 0.024  error=  +1.6%  n=292
+      log2 IQR: -0.039 to 0.095
+
+===========================================================================
+Chris_Ecoli_1-2-4
+===========================================================================
+
+K peptides: 45
+  M/L expected= 2.000  observed= 1.557  log2= 0.639  error= -22.2%  n=45
+      log2 IQR: 0.553 to 0.698
+  H/L expected= 4.000  observed= 3.571  log2= 1.836  error= -10.7%  n=45
+      log2 IQR: 1.761 to 1.874
+  H/M expected= 2.000  observed= 2.259  log2= 1.176  error= +12.9%  n=45
+      log2 IQR: 1.091 to 1.279
+
+R peptides: 112
+  M/L expected= 0.500  observed= 0.516  log2=-0.954  error=  +3.2%  n=112
+      log2 IQR: -1.024 to -0.897
+  H/L expected= 0.250  observed= 0.290  log2=-1.784  error= +16.2%  n=112
+      log2 IQR: -1.865 to -1.704
+  H/M expected= 0.500  observed= 0.565  log2=-0.823  error= +13.0%  n=112
+      log2 IQR: -0.916 to -0.725
+
+===========================================================================
+Chris_Ecoli_4-1
+===========================================================================
+
+K peptides: 153
+  H/L expected= 0.250  observed= 0.275  log2=-1.863  error= +10.0%  n=153
+      log2 IQR: -1.931 to -1.773
+
+R peptides: 229
+  H/L expected= 4.000  observed= 3.967  log2= 1.988  error=  -0.8%  n=229
+      log2 IQR: 1.855 to 2.059
