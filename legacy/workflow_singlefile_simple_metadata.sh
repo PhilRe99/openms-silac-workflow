@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage:
-#   bash workflow_single_file_autom_metadata_v2.sh \
-#     <input.mzML> <database.fasta> <silac_metadata.tsv>
-
-#bash workflow_single_file_autom_metadata_v2.sh   data/mzml/Chris_Ecoli_1-2-4.mzML   db/ecoli_k12_uniprot_reviewed.fasta   metadata/silac_labels_triplex.tsv
+#usage:
+#bash workflow_single_file_autom_metadata_v2.sh \
+#data/mzml/Chris_Ecoli_1-2-4.mzML \
+#db/ecoli_k12_uniprot_reviewed.fasta \
+#metadata/silac_labels_triplex.tsv
 
 #Input args
 if [[ $# -ne 3 ]]; then
@@ -199,6 +199,17 @@ DecoyDatabase \
 #for high-res data as same is done in paper. Variable and binary modifications
 #derived from SILAC metadata
 
+#Group 0 means it is not mutually exclusive with a SILAC channel group.
+#Non-SILAC variable modifications use binary group 0 and are
+#searched with normal variable-modification behavior.
+
+#SILAC medium labels (K4/R6) = binary group 1 and heavy
+#labels (K8/R10) = binary group 2. Within each non-zero
+#binary group, all label sites are modified together (non-independent).
+#Because medium and heavy groups target the same K/R sites,
+#both groups cannot be simultaneously applied to a peptide.
+#0000 11 22
+
 CometAdapter \
   -in "$ANALYSIS_MZML" \
   -database "$TARGET_DECOY_DB" \
@@ -314,6 +325,7 @@ ProteinQuantifier \
   -out "results/${BASENAME}.proteins.csv" \
   -mztab "results/${BASENAME}.mzTab"
 
+#currently removed to avoid issues with QPX output, but can be re-enabled if needed
 #-out_qpx "$QPX_DIR"
 #-fractions:aggregate sum
 
