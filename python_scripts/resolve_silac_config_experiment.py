@@ -3,12 +3,6 @@ import json
 import sys
 from pathlib import Path
 
-LABEL_ASSIGNMENTS = {
-    "1": "light",
-    "2": "medium",
-    "3": "heavy"
-}
-
 CHANNEL_CHEMISTRY = {
     "light": [],
     "medium": ["Lys4", "Arg6"],
@@ -44,32 +38,32 @@ def read_openms_data(openms_data_file, raw_data_file) -> dict:
     return design
 
 #reads experimental_design.tsv to find row corresponding to current run rows and create json
-def read_experimental_design(experimental_design_file, raw_data_file) -> list[dict]:
+def read_experimental_design(experimental_design_file, raw_data_file):
 
     with open(experimental_design_file, "r") as f:
+        lines = list(f)
 
-        lines = []
-        matching_rows = []
-        filename = Path(raw_data_file).name
+    matching_rows = []
+    filename = Path(raw_data_file).name
 
-        for line in f:
+    #finding seperator for the two tables.
+    separator = next(i for i, line in enumerate(lines)if not line.strip())
 
-            if line.strip() == "":
-                break
+    file_reader = csv.DictReader(lines[:separator], delimiter="\t")
+    sample_reader = csv.DictReader(lines[separator + 1:],delimiter="\t")
 
-            lines.append(line)
+    file_rows = list(file_reader)
+    sample_rows = list(sample_reader)
 
-        reader = csv.DictReader(lines, delimiter="\t")
-        design_rows = list(reader) 
-
-        for row in design_rows:
-            if row["Spectra_Filepath"] == filename:
+    for row in file_rows:
+        if Path(row["Spectra_Filepath"]).name == filename:
                 matching_rows.append(row)
 
     if not matching_rows:
         raise ValueError(f"No matching row found for {filename} in experimental design file {experimental_design_file}")
 
-    return matching_rows
+    return matching_rows, sample_rows
+
 
 #finds needed labels. e.g.: light, heavy = 1,3
 def collect_labels(experimental_design_rows) -> list[str]:
@@ -81,21 +75,69 @@ def collect_labels(experimental_design_rows) -> list[str]:
 
     return sorted(labels, key=int)
 
+#finds global labels
+#triplex 1,2,3
+#duplex 1,2 
+#so if any triplex is included it generates 1,2,3 which then leads to all duplex files using 1,3
+#if only duplex runs it is 1,2
+def collect_global_labels(experimental_design_file):
+
+    with open(experimental_design_file, "r") as f:
+        lines = list(f)
+
+    separator = next(
+        i for i, line in enumerate(lines)
+        if not line.strip()
+    )
+
+    file_reader = csv.DictReader(
+        lines[:separator],
+        delimiter="\t"
+    )
+
+    labels = {
+        row["Label"]
+        for row in file_reader
+    }
+
+    return labels
+
+#checks global labels to determine what label is finally chosen
+def determine_label_channels(global_labels):
+
+    if global_labels == {"1", "2"}:
+        return {
+            "1": "light",
+            "2": "heavy"
+        }
+
+    elif global_labels == {"1", "2", "3"}:
+        return {
+            "1": "light",
+            "2": "medium",
+            "3": "heavy"
+        }
+
+    else:
+        raise ValueError(
+            f"Unsupported SILAC label configuration: "
+            f"{sorted(global_labels, key=int)}"
+        )
+
 #determines modification from label. e.g: 1,3 = [], ["light", "heavy"]
 #then gets channel_chemistry e.g.: medium = ["Lys4", "Arg6"]
 #then gets comet readable modifications Lys8 = Label:13C(6)15N(2) (K)
 #generates json
-def map_labels_to_modifications(labels) -> dict:
+def map_labels_to_modifications(labels, label_channels) -> dict:
     label_modifications = {}
 
     for label in labels:
 
-        label_name = LABEL_ASSIGNMENTS.get(label)
-        label_modifications[label_name] = []
+        channel_name = label_channels[label]
+        label_modifications[channel_name] = []
 
-        if label_name in CHANNEL_CHEMISTRY:
-            for modification in CHANNEL_CHEMISTRY[label_name]:
-                label_modifications[label_name].append(LABEL_MODIFICATIONS.get(modification))
+        for modification in CHANNEL_CHEMISTRY[channel_name]:
+            label_modifications[channel_name].append(LABEL_MODIFICATIONS[modification])
 
     return label_modifications
 
@@ -129,10 +171,11 @@ def build_comet_binary_modifications(openms_design, label_modifications) -> list
     return variable_modifications, binary_modifications
 
 #builds labels for FeatureFinderMultiplex in needed format
-def build_ffm_labels(labels) -> str:
+def build_ffm_labels(labels, label_channels) -> str:
 
-    channel_names = [LABEL_ASSIGNMENTS.get(label) for label in labels]
-    channel_chemistries = [CHANNEL_CHEMISTRY.get(name) for name in channel_names]
+    channel_names = [label_channels[label]for label in labels]
+
+    channel_chemistries = [CHANNEL_CHEMISTRY[name]for name in channel_names]
 
     ffm_labels = ""
 
@@ -141,80 +184,6 @@ def build_ffm_labels(labels) -> str:
 
     return ffm_labels
 
-##################################################
-#AI
-def write_quantification_design(
-    experimental_design_file,
-    raw_data_file,
-    analysis_mzml,
-    output_file,
-    ):
-
-    with open(experimental_design_file, newline="") as f:
-        lines = list(f)
-
-        # Separate the file table from the sample table.
-        separator = next(
-            i for i, line in enumerate(lines) if not line.strip()
-        )
-        file_table = csv.DictReader(lines[:separator], delimiter="\t")
-        sample_table = csv.DictReader(
-            lines[separator + 1:], delimiter="\t"
-        )
-
-        filename = Path(raw_data_file).name
-        rows = [
-            row for row in file_table
-            if Path(row["Spectra_Filepath"]).name == filename
-        ]
-        if not rows:
-            raise ValueError(f"No experimental-design rows for {filename}")
-
-        # Same ordering used to build the FFM chemistry string.
-        original_labels = collect_labels(rows)
-        label_mapping = {
-            label: str(index)
-            for index, label in enumerate(original_labels, start=1)
-        }
-
-        sample_ids = {row["Sample"] for row in rows}
-        samples = [
-            row for row in sample_table if row["Sample"] in sample_ids
-        ]
-
-        original_fraction_groups = sorted(
-            {row["Fraction_Group"] for row in rows},
-            key=int
-        )
-
-        fraction_group_mapping = {
-            fraction_group: str(index)
-            for index, fraction_group in enumerate(original_fraction_groups, start=1)
-        }
-
-        for row in rows:
-            row["Label"] = label_mapping[row["Label"]]
-            row["Fraction_Group"] = fraction_group_mapping[row["Fraction_Group"]]
-            row["Spectra_Filepath"] = str(analysis_mzml)
-
-    with open(output_file, "w", newline="") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=file_table.fieldnames, delimiter="\t"
-        )
-        writer.writeheader()
-        writer.writerows(rows)
-
-        f.write("\n")
-
-        writer = csv.DictWriter(
-            f, fieldnames=sample_table.fieldnames, delimiter="\t"
-        )
-        writer.writeheader()
-        writer.writerows(samples)
-
-#AI
-#####################################################################
-
 def main():
 
     openms_data = sys.argv[1]
@@ -222,17 +191,22 @@ def main():
     raw_data = sys.argv[3]
     silac_config = sys.argv[4]
     analysis_mzml = sys.argv[5]
-    quantification_design_out = sys.argv[6]
 
 
     openms_design = read_openms_data(openms_data, raw_data)
-    experimental_design_rows = read_experimental_design(experimental_design, raw_data)
-    labels = collect_labels(experimental_design_rows)
-    label_modifications = map_labels_to_modifications(labels)
-    variable_modifications, binary_modifications = build_comet_binary_modifications(openms_design, label_modifications)
-    ffm_labels = build_ffm_labels(labels)
-    write_quantification_design(experimental_design, raw_data, analysis_mzml, quantification_design_out)
+    experimental_design_rows, _ = read_experimental_design(experimental_design, raw_data)
 
+    labels = collect_labels(experimental_design_rows)
+
+    global_labels = collect_global_labels(experimental_design)
+    global_label_channels = determine_label_channels(global_labels)
+
+    label_channels = {label: global_label_channels[label] for label in labels}
+
+    label_modifications = map_labels_to_modifications(labels, label_channels)
+    variable_modifications, binary_modifications = build_comet_binary_modifications(openms_design, label_modifications)
+    ffm_labels = build_ffm_labels(labels, label_channels)
+    
     #print(f"OpenMS design: {openms_design}")
     #print(f"Experimental design rows: {experimental_design_rows}")
     #print(f"Labels: {labels}")
@@ -245,6 +219,7 @@ def main():
         "openms_design": openms_design,
         "experimental_design_rows": experimental_design_rows,
         "labels": labels,
+        "label_channels": label_channels,
         "label_modifications": label_modifications,
         "variable_modifications": variable_modifications,
         "binary_modifications": binary_modifications,

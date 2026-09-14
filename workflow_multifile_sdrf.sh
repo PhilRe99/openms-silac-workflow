@@ -9,17 +9,17 @@ set -euo pipefail
 
 #Input args
 if [[ $# -ne 3 ]]; then
-    echo "Usage: $0 <input.mzML> <database.fasta> <metadata.sdrf.tsv>" >&2
+    echo "Usage: $0 <mzML_directory> <database.fasta> <metadata.sdrf.tsv>" >&2
     exit 1
 fi
 
-INPUT_MZML="$1"
+MZML_DIR="$1"
 FASTA_DB="$2"
 SDRF_METADATA="$3"
 
 #Validate args present and filetypes
-if [[ ! -f "$INPUT_MZML" ]]; then
-    echo "ERROR: Input mzML not found: $INPUT_MZML" >&2
+if [[ ! -d "$MZML_DIR" ]]; then
+    echo "ERROR: mzML directory not found: $MZML_DIR" >&2
     exit 1
 fi
 
@@ -30,11 +30,6 @@ fi
 
 if [[ ! -f "$SDRF_METADATA" ]]; then
     echo "ERROR: SDRF metadata not found: $SDRF_METADATA" >&2
-    exit 1
-fi
-
-if [[ "$INPUT_MZML" != *.mzML ]]; then
-    echo "ERROR: Expected an .mzML input: $INPUT_MZML" >&2
     exit 1
 fi
 
@@ -49,8 +44,6 @@ if [[ "$SDRF_METADATA" != *.sdrf.tsv ]]; then
 fi
 
 #Derive names for workflow outputs for dynamic naming
-RAW_FILENAME="$(basename "$INPUT_MZML")"
-RAW_BASENAME="${RAW_FILENAME%.mzML}"
 
 DB_FILENAME="$(basename "$FASTA_DB")"
 DB_BASENAME="${DB_FILENAME%.*}"
@@ -81,8 +74,6 @@ TARGET_DECOY_DB="work/${DB_BASENAME}_target_decoy.fasta"
 EXPERIMENTAL_DESIGN="metadata/experimental_design.tsv"
 OPENMS_TSV="metadata/openms.tsv"
 SILAC_CONFIG="metadata/silac_config_${RAW_BASENAME}.json"
-QUANTIFICATION_DESIGN="metadata/quantification_design_${RAW_BASENAME}.tsv"
-
 
 ###had to move this up as ANALYSIS_MZML is needed for resolve_silac_config.py
 ###since quantifier change
@@ -110,13 +101,12 @@ fi
 
 #here comes the extraction of parameters from the openms.tsv file
 
-python3 resolve_silac_config.py \
+python3 resolve_silac_config_experiment.py \
   "$OPENMS_TSV" \
   "$EXPERIMENTAL_DESIGN" \
   "$INPUT_MZML" \
   "$SILAC_CONFIG" \
-  "$ANALYSIS_MZML" \
-  "$QUANTIFICATION_DESIGN"
+  "$ANALYSIS_MZML"
 
 #check for jq dependency
 command -v jq >/dev/null 2>&1 || {
