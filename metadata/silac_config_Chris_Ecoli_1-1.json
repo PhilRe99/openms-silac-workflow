@@ -33,6 +33,10 @@
         "1",
         "3"
     ],
+    "label_channels": {
+        "1": "light",
+        "3": "heavy"
+    },
     "label_modifications": {
         "light": [],
         "heavy": [

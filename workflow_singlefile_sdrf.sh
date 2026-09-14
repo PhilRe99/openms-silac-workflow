@@ -111,7 +111,7 @@ fi
 #here comes the extraction of parameters from the openms.tsv file
 #quantification design only for single_file_workflow
 
-python3 resolve_silac_config_single.py \
+python3 python_scripts/resolve_silac_config_single.py \
   "$OPENMS_TSV" \
   "$EXPERIMENTAL_DESIGN" \
   "$INPUT_MZML" \
