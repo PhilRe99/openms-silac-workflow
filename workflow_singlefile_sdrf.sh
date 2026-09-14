@@ -59,32 +59,33 @@ DB_BASENAME="${DB_FILENAME%.*}"
 METADATA_FILENAME="$(basename "$SDRF_METADATA")"
 METADATA_BASENAME="${METADATA_FILENAME%.sdrf.tsv}"
 
+CENTROIDED_DIR="work/centroided"
+
 #Currently not used, but could be used for QPX output
 QPX_DIR="results/qpx/${RAW_BASENAME}"
 
-mkdir -p work metadata results "$QPX_DIR"
+mkdir -p work metadata results "$QPX_DIR" "$CENTROIDED_DIR"
 
 #out experimental design.tsv and openms.tsv
-parse_sdrf validate-sdrf   --sdrf_file $SDRF_METADATA   --template ms-proteomics
+parse_sdrf validate-sdrf   --sdrf_file "$SDRF_METADATA"   --template ms-proteomics
 
-parse_sdrf convert-openms   -s $SDRF_METADATA
+(
+    cd metadata
+    parse_sdrf convert-openms -s "$METADATA_FILENAME"
+)
 
-CENTROIDED_MZML="work/${RAW_BASENAME}.centroided.mzML"
+#parse_sdrf convert-openms   -s $SDRF_METADATA
+
+CENTROIDED_MZML="${CENTROIDED_DIR}/${RAW_FILENAME}"
 TARGET_DECOY_DB="work/${DB_BASENAME}_target_decoy.fasta"
-EXPERIMENTAL_DESIGN="experimental_design.tsv"
-OPENMS_TSV="openms.tsv"
+EXPERIMENTAL_DESIGN="metadata/experimental_design.tsv"
+OPENMS_TSV="metadata/openms.tsv"
 SILAC_CONFIG="metadata/silac_config_${RAW_BASENAME}.json"
+QUANTIFICATION_DESIGN="metadata/quantification_design_${RAW_BASENAME}.tsv"
 
-#here comes the extraction of parameters from the openms.tsv file
 
-python3 resolve_silac_config.py \
-  "$OPENMS_TSV" \
-  "$EXPERIMENTAL_DESIGN" \
-  "$INPUT_MZML" \
-  "$SILAC_CONFIG"
-
-exit 0
-
+###had to move this up as ANALYSIS_MZML is needed for resolve_silac_config.py
+###since quantifier change
 #Detect profile vs centroided data w/ FileInfo
 #If profile, run PeakPickerHiRes to centroid the data if not skip
 FILEINFO_OUTPUT="$(FileInfo -in "$INPUT_MZML")"
@@ -107,6 +108,83 @@ else
     exit 1
 fi
 
+#here comes the extraction of parameters from the openms.tsv file
+#quantification design only for single_file_workflow
+
+python3 resolve_silac_config_single.py \
+  "$OPENMS_TSV" \
+  "$EXPERIMENTAL_DESIGN" \
+  "$INPUT_MZML" \
+  "$SILAC_CONFIG" \
+  "$ANALYSIS_MZML" \
+  "$QUANTIFICATION_DESIGN"
+
+#check for jq dependency
+command -v jq >/dev/null 2>&1 || {
+    echo "ERROR: jq is required but not installed."
+    exit 1
+}
+
+#assigning values directly from json file using jq for easy access
+FIXED_MODIFICATIONS="$(jq -r '.openms_design.FixedModifications' "$SILAC_CONFIG")"
+ENZYME="$(jq -r '.openms_design.Enzyme' "$SILAC_CONFIG")"
+
+#some of these will be defaults but still added so if they should change in any future run
+#they are correctly assigned
+PRECURSOR_TOLERANCE="$(jq -r '.openms_design.PrecursorMassTolerance' "$SILAC_CONFIG")"
+PRECURSOR_TOLERANCE_UNIT="$(jq -r '.openms_design.PrecursorMassToleranceUnit' "$SILAC_CONFIG")"
+
+FRAGMENT_TOLERANCE="$(jq -r '.openms_design.FragmentMassTolerance' "$SILAC_CONFIG")"
+FRAGMENT_TOLERANCE_UNIT="$(jq -r '.openms_design.FragmentMassToleranceUnit' "$SILAC_CONFIG")"
+
+FFM_LABELS="$(jq -r '.ffm_labels' "$SILAC_CONFIG")"
+
+#mapfile: reads lines of input and stores each line as one element of a Bash array
+#variable_modifications[] prints one element per line
+#-t removes \n
+mapfile -t COMET_VARIABLE_MODS < <(
+    jq -r '.variable_modifications[]' "$SILAC_CONFIG"
+)
+
+mapfile -t COMET_BINARY_MODS < <(
+    jq -r '.binary_modifications[]' "$SILAC_CONFIG"
+)
+
+##########################################################
+#AI generated
+echo "========== SILAC CONFIG =========="
+echo "Config file:          $SILAC_CONFIG"
+echo "Fixed modifications:  $FIXED_MODIFICATIONS"
+echo "Enzyme:               $ENZYME"
+echo "Precursor tolerance:  $PRECURSOR_TOLERANCE $PRECURSOR_TOLERANCE_UNIT"
+echo "Fragment tolerance:   $FRAGMENT_TOLERANCE $FRAGMENT_TOLERANCE_UNIT"
+echo "FFM labels:            $FFM_LABELS"
+
+#this sections is to check if variable - binary lineup works
+
+echo "Variable modifications:"
+for mod in "${COMET_VARIABLE_MODS[@]}"; do
+    echo "  $mod"
+done
+
+echo "Binary modifications:"
+printf '  %s\n' "${COMET_BINARY_MODS[@]}"
+
+if [[ ${#COMET_VARIABLE_MODS[@]} -ne ${#COMET_BINARY_MODS[@]} ]]; then
+    echo "ERROR: Number of variable modifications and binary groups differs." >&2
+    exit 1
+fi
+
+echo "Modification / binary-group mapping:"
+for i in "${!COMET_VARIABLE_MODS[@]}"; do
+    echo "  ${COMET_VARIABLE_MODS[$i]} -> ${COMET_BINARY_MODS[$i]}"
+done
+
+echo "=================================="
+
+#AI generated
+###################################################################
+
 #print file to be analyzed
 echo "Analysis mzML: $ANALYSIS_MZML"
 
@@ -122,17 +200,23 @@ CometAdapter \
   -database "$TARGET_DECOY_DB" \
   -out "work/${RAW_BASENAME}.comet.idXML" \
   -comet_executable /usr/share/OpenMS/THIRDPARTY/Comet/comet.exe \
-  -enzyme Trypsin \
+  -enzyme "$ENZYME" \
   -missed_cleavages 2 \
-  -fragment_mass_tolerance 0.1 \
-  -instrument high_res \
-  -fixed_modifications "Carbamidomethyl (C)" \
+  -fragment_mass_tolerance "$FRAGMENT_TOLERANCE" \
+  -fragment_error_units "$FRAGMENT_TOLERANCE_UNIT" \
+  -precursor_mass_tolerance "$PRECURSOR_TOLERANCE" \
+  -precursor_error_units "$PRECURSOR_TOLERANCE_UNIT" \
+  -fixed_modifications "$FIXED_MODIFICATIONS" \
   -variable_modifications "${COMET_VARIABLE_MODS[@]}" \
   -binary_modifications "${COMET_BINARY_MODS[@]}" \
+  -isotope_error 0/1/2/3 \
   -reindex false \
   -threads 0 \
   -force
 
+#-instrument low_res
+
+#optional can also just use reindex flag @ CometAdapter
 PeptideIndexer \
   -in "work/${RAW_BASENAME}.comet.idXML" \
   -fasta "$TARGET_DECOY_DB" \
@@ -150,6 +234,7 @@ PercolatorAdapter \
   -use_subprocess true \
   -percolator_executable /usr/share/OpenMS/THIRDPARTY/Percolator/percolator
 
+#filtering PSMs
 IDFilter \
   -in "work/${RAW_BASENAME}.percolator.idXML" \
   -out "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
@@ -196,6 +281,7 @@ ProteinInference \
   -Algorithm:min_peptides_per_protein 1 \
   -Algorithm:greedy_group_resolution
 
+#filtering inferred proteins
 IDFilter \
   -in "work/${RAW_BASENAME}.proteins.idXML" \
   -out "work/${RAW_BASENAME}.protein_groups.idXML" \
@@ -206,7 +292,7 @@ IDFilter \
 ProteinQuantifier \
   -in "work/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
   -protein_groups "work/${RAW_BASENAME}.protein_groups.idXML" \
-  -design "$EXPERIMENTAL_DESIGN" \
+  -design "$QUANTIFICATION_DESIGN" \
   -top:include_all \
   -peptide_out "results/${RAW_BASENAME}.peptides.csv" \
   -out "results/${RAW_BASENAME}.proteins.csv" \

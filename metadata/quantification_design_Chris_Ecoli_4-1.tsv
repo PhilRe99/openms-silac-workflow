@@ -1,0 +1,7 @@
+Fraction_Group	Fraction	Spectra_Filepath	Label	Sample
+1	1	work/centroided/Chris_Ecoli_4-1.mzML	1	1
+1	1	work/centroided/Chris_Ecoli_4-1.mzML	2	2
+
+Sample	MSstats_Condition	MSstats_BioReplicate
+1	NT=SILAC light;AC=PRIDE:0000326	1
+2	NT=SILAC heavy;AC=PRIDE:0000325	2

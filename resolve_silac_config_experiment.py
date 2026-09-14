@@ -117,7 +117,6 @@ def build_comet_binary_modifications(openms_design, label_modifications) -> list
         if entry == "": break
         binary_modifications.append(binary_group)
 
-
     for entry in label_modifications.values():
         if entry == []:
                 continue
@@ -142,12 +141,89 @@ def build_ffm_labels(labels) -> str:
 
     return ffm_labels
 
+##################################################
+#AI
+def write_quantification_design(
+    experimental_design_file,
+    raw_data_file,
+    analysis_mzml,
+    output_file,
+    ):
+
+    with open(experimental_design_file, newline="") as f:
+        lines = list(f)
+
+        # Separate the file table from the sample table.
+        separator = next(
+            i for i, line in enumerate(lines) if not line.strip()
+        )
+        file_table = csv.DictReader(lines[:separator], delimiter="\t")
+        sample_table = csv.DictReader(
+            lines[separator + 1:], delimiter="\t"
+        )
+
+        filename = Path(raw_data_file).name
+        rows = [
+            row for row in file_table
+            if Path(row["Spectra_Filepath"]).name == filename
+        ]
+        if not rows:
+            raise ValueError(f"No experimental-design rows for {filename}")
+
+        # Same ordering used to build the FFM chemistry string.
+        original_labels = collect_labels(rows)
+        label_mapping = {
+            label: str(index)
+            for index, label in enumerate(original_labels, start=1)
+        }
+
+        sample_ids = {row["Sample"] for row in rows}
+        samples = [
+            row for row in sample_table if row["Sample"] in sample_ids
+        ]
+
+        original_fraction_groups = sorted(
+            {row["Fraction_Group"] for row in rows},
+            key=int
+        )
+
+        fraction_group_mapping = {
+            fraction_group: str(index)
+            for index, fraction_group in enumerate(original_fraction_groups, start=1)
+        }
+
+        for row in rows:
+            row["Label"] = label_mapping[row["Label"]]
+            row["Fraction_Group"] = fraction_group_mapping[row["Fraction_Group"]]
+            row["Spectra_Filepath"] = str(analysis_mzml)
+
+    with open(output_file, "w", newline="") as f:
+        writer = csv.DictWriter(
+            f, fieldnames=file_table.fieldnames, delimiter="\t"
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+        f.write("\n")
+
+        writer = csv.DictWriter(
+            f, fieldnames=sample_table.fieldnames, delimiter="\t"
+        )
+        writer.writeheader()
+        writer.writerows(samples)
+
+#AI
+#####################################################################
+
 def main():
 
     openms_data = sys.argv[1]
     experimental_design = sys.argv[2]
     raw_data = sys.argv[3]
     silac_config = sys.argv[4]
+    analysis_mzml = sys.argv[5]
+    quantification_design_out = sys.argv[6]
+
 
     openms_design = read_openms_data(openms_data, raw_data)
     experimental_design_rows = read_experimental_design(experimental_design, raw_data)
@@ -155,14 +231,15 @@ def main():
     label_modifications = map_labels_to_modifications(labels)
     variable_modifications, binary_modifications = build_comet_binary_modifications(openms_design, label_modifications)
     ffm_labels = build_ffm_labels(labels)
+    write_quantification_design(experimental_design, raw_data, analysis_mzml, quantification_design_out)
 
-    print(f"OpenMS design: {openms_design}")
-    print(f"Experimental design rows: {experimental_design_rows}")
-    print(f"Labels: {labels}")
-    print(f"Label modifications: {label_modifications}")
-    print(f"Variable modifications: {variable_modifications}")
-    print(f"Binary modifications: {binary_modifications}")
-    print(f"FeatureFinderMultiplex labels: {ffm_labels}")
+    #print(f"OpenMS design: {openms_design}")
+    #print(f"Experimental design rows: {experimental_design_rows}")
+    #print(f"Labels: {labels}")
+    #print(f"Label modifications: {label_modifications}")
+    #print(f"Variable modifications: {variable_modifications}")
+    #print(f"Binary modifications: {binary_modifications}")
+    #print(f"FeatureFinderMultiplex labels: {ffm_labels}")
 
     config = {
         "openms_design": openms_design,
