@@ -190,7 +190,6 @@ def main():
     experimental_design = sys.argv[2]
     raw_data = sys.argv[3]
     silac_config = sys.argv[4]
-    analysis_mzml = sys.argv[5]
 
 
     openms_design = read_openms_data(openms_data, raw_data)

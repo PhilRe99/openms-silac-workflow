@@ -2,9 +2,11 @@
 data/
 db/
 
+context/
 # Generated pipeline outputs
 results/
 work/
+logs/
 
 # Benchmark/generated output
 ratio_benchmark.txt
