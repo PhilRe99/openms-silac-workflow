@@ -1,6 +1,7 @@
 # Large/raw MS data
 data/
 db/
+test_datasets/
 
 context/
 # Generated pipeline outputs

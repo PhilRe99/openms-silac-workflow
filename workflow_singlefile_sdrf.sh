@@ -2,10 +2,15 @@
 set -euo pipefail
 
 #usage:
-#bash workflow_single_file_autom_metadata_v2.sh \
-#data/mzml/Chris_Ecoli_1-2-4.mzML \
+#bash workflow_singlefile_sdrf.sh \
+#data/PXD003327/mzml/Chris_Ecoli_1-2-4.mzML \
 #db/ecoli_k12_uniprot_reviewed.fasta \
-#metadata/PXD003327.sdrf.tsv
+#metadata/PXD003327/PXD003327.sdrf.tsv
+
+# Run from the repository root. Generated files go under
+# work/<experiment_id>/single/<run>/, metadata/<experiment_id>/single/<run>/,
+# and results/<experiment_id>/single/<run>/. The experiment ID is the SDRF
+# filename without .sdrf.tsv. Re-running the same workflow/input reuses its paths.
 
 #Input args
 if [[ $# -ne 3 ]]; then
@@ -48,6 +53,9 @@ if [[ "$SDRF_METADATA" != *.sdrf.tsv ]]; then
     exit 1
 fi
 
+# Keep the SDRF accessible after changing to the metadata output directory.
+SDRF_METADATA="$(realpath "$SDRF_METADATA")"
+
 #Derive names for workflow outputs for dynamic naming
 RAW_FILENAME="$(basename "$INPUT_MZML")"
 RAW_BASENAME="${RAW_FILENAME%.mzML}"
@@ -55,33 +63,47 @@ RAW_BASENAME="${RAW_FILENAME%.mzML}"
 DB_FILENAME="$(basename "$FASTA_DB")"
 DB_BASENAME="${DB_FILENAME%.*}"
 
-#optional
 METADATA_FILENAME="$(basename "$SDRF_METADATA")"
-METADATA_BASENAME="${METADATA_FILENAME%.sdrf.tsv}"
+EXPERIMENT_ID="${METADATA_FILENAME%.sdrf.tsv}"
 
-CENTROIDED_DIR="work/centroided"
+if [[ -z "$EXPERIMENT_ID" || "$EXPERIMENT_ID" == "." || "$EXPERIMENT_ID" == ".." ]]; then
+    echo "ERROR: SDRF filename must provide a non-empty experiment ID other than . or .." >&2
+    exit 1
+fi
+
+WORK_DIR="work/${EXPERIMENT_ID}/${RAW_BASENAME}"
+METADATA_DIR="metadata/${EXPERIMENT_ID}/work/${RAW_BASENAME}"
+RESULTS_DIR="results/${EXPERIMENT_ID}/${RAW_BASENAME}"
+
+CENTROIDED_DIR="${WORK_DIR}/centroided"
 
 #Currently not used, but could be used for QPX output
-QPX_DIR="results/qpx/${RAW_BASENAME}"
+QPX_DIR="${RESULTS_DIR}/qpx/${RAW_BASENAME}"
 
-mkdir -p work metadata results "$QPX_DIR" "$CENTROIDED_DIR"
+mkdir -p "$WORK_DIR" "$METADATA_DIR" "$RESULTS_DIR" "$QPX_DIR" "$CENTROIDED_DIR"
+
+echo "========== EXPERIMENT OUTPUTS =========="
+echo "Experiment: $EXPERIMENT_ID"
+echo "Metadata:   $METADATA_DIR"
+echo "Work:       $WORK_DIR"
+echo "Results:    $RESULTS_DIR"
 
 #out experimental design.tsv and openms.tsv
 parse_sdrf validate-sdrf   --sdrf_file "$SDRF_METADATA"   --template ms-proteomics
 
 (
-    cd metadata
-    parse_sdrf convert-openms -s "$METADATA_FILENAME"
+    cd "$METADATA_DIR"
+    parse_sdrf convert-openms -s "$SDRF_METADATA"
 )
 
 #parse_sdrf convert-openms   -s $SDRF_METADATA
 
 CENTROIDED_MZML="${CENTROIDED_DIR}/${RAW_FILENAME}"
-TARGET_DECOY_DB="work/${DB_BASENAME}_target_decoy.fasta"
-EXPERIMENTAL_DESIGN="metadata/experimental_design.tsv"
-OPENMS_TSV="metadata/openms.tsv"
-SILAC_CONFIG="metadata/silac_config_${RAW_BASENAME}.json"
-QUANTIFICATION_DESIGN="metadata/quantification_design_${RAW_BASENAME}.tsv"
+TARGET_DECOY_DB="${WORK_DIR}/${DB_BASENAME}_target_decoy.fasta"
+EXPERIMENTAL_DESIGN="${METADATA_DIR}/experimental_design.tsv"
+OPENMS_TSV="${METADATA_DIR}/openms.tsv"
+SILAC_CONFIG="${METADATA_DIR}/silac_config_${RAW_BASENAME}.json"
+QUANTIFICATION_DESIGN="${METADATA_DIR}/quantification_design_${RAW_BASENAME}.tsv"
 
 
 ###had to move this up as ANALYSIS_MZML is needed for resolve_silac_config.py
@@ -198,7 +220,7 @@ DecoyDatabase \
 CometAdapter \
   -in "$ANALYSIS_MZML" \
   -database "$TARGET_DECOY_DB" \
-  -out "work/${RAW_BASENAME}.comet.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.comet.idXML" \
   -comet_executable /usr/share/OpenMS/THIRDPARTY/Comet/comet.exe \
   -enzyme "$ENZYME" \
   -missed_cleavages 2 \
@@ -218,62 +240,62 @@ CometAdapter \
 
 #optional can also just use reindex flag @ CometAdapter
 PeptideIndexer \
-  -in "work/${RAW_BASENAME}.comet.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.comet.idXML" \
   -fasta "$TARGET_DECOY_DB" \
-  -out "work/${RAW_BASENAME}.comet.indexed.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.comet.indexed.idXML" \
   -decoy_string DECOY_ \
   -decoy_string_position prefix
 
 PSMFeatureExtractor \
-    -in "work/${RAW_BASENAME}.comet.indexed.idXML" \
-    -out "work/${RAW_BASENAME}.comet.features.idXML"
+    -in "${WORK_DIR}/${RAW_BASENAME}.comet.indexed.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.comet.features.idXML"
 
 PercolatorAdapter \
-  -in "work/${RAW_BASENAME}.comet.features.idXML" \
-  -out "work/${RAW_BASENAME}.percolator.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.comet.features.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.percolator.idXML" \
   -use_subprocess true \
   -percolator_executable /usr/share/OpenMS/THIRDPARTY/Percolator/percolator
 
 #filtering PSMs
 IDFilter \
-  -in "work/${RAW_BASENAME}.percolator.idXML" \
-  -out "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.percolator.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML" \
   -score:psm 0.01
 
 FeatureFinderMultiplex \
   -in "$ANALYSIS_MZML" \
-  -out "work/${RAW_BASENAME}.ffm.featureXML" \
-  -out_multiplets "work/${RAW_BASENAME}.ffm.consensusXML" \
-  -out_blacklist "work/${RAW_BASENAME}.ffm.blacklist.mzML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.ffm.featureXML" \
+  -out_multiplets "${WORK_DIR}/${RAW_BASENAME}.ffm.consensusXML" \
+  -out_blacklist "${WORK_DIR}/${RAW_BASENAME}.ffm.blacklist.mzML" \
   -algorithm:labels "$FFM_LABELS" \
   -algorithm:max_nr_labelled_aas 2 
 
 IDMapper \
-  -in "work/${RAW_BASENAME}.ffm.consensusXML" \
-  -id "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
-  -out "work/${RAW_BASENAME}.mapped.consensusXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.ffm.consensusXML" \
+  -id "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.mapped.consensusXML" \
   -mz_tolerance 10 \
   -mz_reference precursor \
   -consensus:use_subelements \
   -consensus:annotate_ids_with_subelements
 
 IDConflictResolver \
-  -in "work/${RAW_BASENAME}.mapped.consensusXML" \
-  -out "work/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.mapped.consensusXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
   -resolve_method best_score \
   -resolve_between_features off
 
 MultiplexResolver \
-  -in "work/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
-  -in_blacklist "work/${RAW_BASENAME}.ffm.blacklist.mzML" \
-  -out "work/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
-  -out_conflicts "work/${RAW_BASENAME}.conflicts.consensusXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
+  -in_blacklist "${WORK_DIR}/${RAW_BASENAME}.ffm.blacklist.mzML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
+  -out_conflicts "${WORK_DIR}/${RAW_BASENAME}.conflicts.consensusXML" \
   -algorithm:labels "$FFM_LABELS" \
   -algorithm:max_nr_labelled_aas 2
 
 ProteinInference \
-  -in "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
-  -out "work/${RAW_BASENAME}.proteins.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.proteins.idXML" \
   -protein_fdr true \
   -picked_decoy_string DECOY_ \
   -picked_decoy_prefix prefix \
@@ -283,20 +305,20 @@ ProteinInference \
 
 #filtering inferred proteins
 IDFilter \
-  -in "work/${RAW_BASENAME}.proteins.idXML" \
-  -out "work/${RAW_BASENAME}.protein_groups.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.proteins.idXML" \
+  -out "${WORK_DIR}/${RAW_BASENAME}.protein_groups.idXML" \
   -score:protein 0.01 \
   -remove_decoys \
   -delete_unreferenced_peptide_hits
 
 ProteinQuantifier \
-  -in "work/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
-  -protein_groups "work/${RAW_BASENAME}.protein_groups.idXML" \
+  -in "${WORK_DIR}/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
+  -protein_groups "${WORK_DIR}/${RAW_BASENAME}.protein_groups.idXML" \
   -design "$QUANTIFICATION_DESIGN" \
   -top:include_all \
-  -peptide_out "results/${RAW_BASENAME}.peptides.csv" \
-  -out "results/${RAW_BASENAME}.proteins.csv" \
-  -mztab "results/${RAW_BASENAME}.mzTab"
+  -peptide_out "${RESULTS_DIR}/${RAW_BASENAME}.peptides.csv" \
+  -out "${RESULTS_DIR}/${RAW_BASENAME}.proteins.csv" \
+  -mztab "${RESULTS_DIR}/${RAW_BASENAME}.mzTab"
 
 #currently removed to avoid issues with QPX output, but can be re-enabled if needed
 #-out_qpx "$QPX_DIR"

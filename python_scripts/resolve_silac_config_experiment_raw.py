@@ -17,6 +17,7 @@ LABEL_MODIFICATIONS = {
     "Arg10": "Label:13C(6)15N(4) (R)",
 }
 
+
 #reads openms.tsv and selects current run to create json
 def read_openms_data(openms_data_file, raw_data_file) -> dict:
 
@@ -37,7 +38,6 @@ def read_openms_data(openms_data_file, raw_data_file) -> dict:
     return design
 
 #reads experimental_design.tsv to find row corresponding to current run rows and create json
-#new change: dynamic channel labelling from second part of design file
 def read_experimental_design(experimental_design_file, raw_data_file):
 
     with open(experimental_design_file, "r") as f:
@@ -65,55 +65,6 @@ def read_experimental_design(experimental_design_file, raw_data_file):
     return matching_rows, sample_rows
 
 
-def read_silac_channels_from_sdrf(sdrf_file, raw_data_file):
-
-    filename_stem = Path(raw_data_file).stem
-    channels = []
-
-    with open(sdrf_file, newline="") as f:
-        reader = csv.DictReader(f, delimiter="\t")
-
-        for row in reader:
-            if Path(row["comment[data file]"]).stem != filename_stem:
-                continue
-
-            label = row["comment[label]"].lower()
-
-            if "silac light" in label:
-                channels.append("light")
-            elif "silac medium" in label:
-                channels.append("medium")
-            elif "silac heavy" in label:
-                channels.append("heavy")
-            else:
-                raise ValueError(
-                    f"Unsupported SILAC label: {row['comment[label]']}"
-                )
-
-    if not channels:
-        raise ValueError(
-            f"No SILAC labels found for {Path(raw_data_file).name}"
-        )
-
-    return list(dict.fromkeys(channels))
-
-#new
-def map_labels_to_channels(experimental_design_rows, sample_channels):
-    label_channels = {}
-
-    for row in experimental_design_rows:
-        label = row["Label"]
-        sample = row["Sample"]
-
-        if sample not in sample_channels:
-            raise ValueError(
-                f"No SILAC channel identity found for sample {sample}"
-            )
-
-        label_channels[label] = sample_channels[sample]
-
-    return label_channels
-
 #finds needed labels. e.g.: light, heavy = 1,3
 def collect_labels(experimental_design_rows) -> list[str]:
     
@@ -123,6 +74,55 @@ def collect_labels(experimental_design_rows) -> list[str]:
         labels.add(row["Label"])
 
     return sorted(labels, key=int)
+
+#finds global labels
+#triplex 1,2,3
+#duplex 1,2 
+#so if any triplex is included it generates 1,2,3 which then leads to all duplex files using 1,3
+#if only duplex runs it is 1,2
+def collect_global_labels(experimental_design_file):
+
+    with open(experimental_design_file, "r") as f:
+        lines = list(f)
+
+    separator = next(
+        i for i, line in enumerate(lines)
+        if not line.strip()
+    )
+
+    file_reader = csv.DictReader(
+        lines[:separator],
+        delimiter="\t"
+    )
+
+    labels = {
+        row["Label"]
+        for row in file_reader
+    }
+
+    return labels
+
+#checks global labels to determine what label is finally chosen
+def determine_label_channels(global_labels):
+
+    if global_labels == {"1", "2"}:
+        return {
+            "1": "light",
+            "2": "heavy"
+        }
+
+    elif global_labels == {"1", "2", "3"}:
+        return {
+            "1": "light",
+            "2": "medium",
+            "3": "heavy"
+        }
+
+    else:
+        raise ValueError(
+            f"Unsupported SILAC label configuration: "
+            f"{sorted(global_labels, key=int)}"
+        )
 
 #determines modification from label. e.g: 1,3 = [], ["light", "heavy"]
 #then gets channel_chemistry e.g.: medium = ["Lys4", "Arg6"]
@@ -184,112 +184,28 @@ def build_ffm_labels(labels, label_channels) -> str:
 
     return ffm_labels
 
-##################################################
-#temporary
-#AI
-def write_quantification_design(
-    experimental_design_file,
-    raw_data_file,
-    analysis_mzml,
-    output_file,
-    ):
-
-    with open(experimental_design_file, newline="") as f:
-        lines = list(f)
-
-        # Separate the file table from the sample table.
-        separator = next(
-            i for i, line in enumerate(lines) if not line.strip()
-        )
-        file_table = csv.DictReader(lines[:separator], delimiter="\t")
-        sample_table = csv.DictReader(
-            lines[separator + 1:], delimiter="\t"
-        )
-
-        filename = Path(raw_data_file).name
-        rows = [
-            row for row in file_table
-            if Path(row["Spectra_Filepath"]).name == filename
-        ]
-        if not rows:
-            raise ValueError(f"No experimental-design rows for {filename}")
-
-        # Same ordering used to build the FFM chemistry string.
-        original_labels = collect_labels(rows)
-        label_mapping = {
-            label: str(index)
-            for index, label in enumerate(original_labels, start=1)
-        }
-
-        sample_ids = {row["Sample"] for row in rows}
-        samples = [
-            row for row in sample_table if row["Sample"] in sample_ids
-        ]
-
-        original_fraction_groups = sorted(
-            {row["Fraction_Group"] for row in rows},
-            key=int
-        )
-
-        fraction_group_mapping = {
-            fraction_group: str(index)
-            for index, fraction_group in enumerate(original_fraction_groups, start=1)
-        }
-
-        for row in rows:
-            row["Label"] = label_mapping[row["Label"]]
-            row["Fraction_Group"] = fraction_group_mapping[row["Fraction_Group"]]
-            row["Spectra_Filepath"] = str(analysis_mzml)
-
-    with open(output_file, "w", newline="") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=file_table.fieldnames, delimiter="\t"
-        )
-        writer.writeheader()
-        writer.writerows(rows)
-
-        f.write("\n")
-
-        writer = csv.DictWriter(
-            f, fieldnames=sample_table.fieldnames, delimiter="\t"
-        )
-        writer.writeheader()
-        writer.writerows(samples)
-
-#AI
-#####################################################################
-
 def main():
 
     openms_data = sys.argv[1]
     experimental_design = sys.argv[2]
-    sdrf_file = sys.argv[3]
-    raw_data = sys.argv[4]
-    silac_config = sys.argv[5]
-    analysis_mzml = sys.argv[6]
-    quantification_design_out = sys.argv[7]
+    raw_data = sys.argv[3]
+    silac_config = sys.argv[4]
 
 
     openms_design = read_openms_data(openms_data, raw_data)
-    experimental_design_rows, sample_rows = read_experimental_design(experimental_design, raw_data)
-    channels = read_silac_channels_from_sdrf(sdrf_file,raw_data)
+    experimental_design_rows, _ = read_experimental_design(experimental_design, raw_data)
+
     labels = collect_labels(experimental_design_rows)
 
+    global_labels = collect_global_labels(experimental_design)
+    global_label_channels = determine_label_channels(global_labels)
 
-    if len(labels) != len(channels):
-        raise ValueError(
-            "Number of SDRF SILAC channels does not match "
-            "experimental design labels"
-        )
+    label_channels = {label: global_label_channels[label] for label in labels}
 
-    label_channels = dict(zip(labels, channels))
-
-    
     label_modifications = map_labels_to_modifications(labels, label_channels)
     variable_modifications, binary_modifications = build_comet_binary_modifications(openms_design, label_modifications)
     ffm_labels = build_ffm_labels(labels, label_channels)
-    write_quantification_design(experimental_design, raw_data, analysis_mzml, quantification_design_out)
-
+    
     #print(f"OpenMS design: {openms_design}")
     #print(f"Experimental design rows: {experimental_design_rows}")
     #print(f"Labels: {labels}")

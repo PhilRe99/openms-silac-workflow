@@ -2,6 +2,7 @@
 
 import sys
 import re
+from pathlib import Path
 import numpy as np
 import pandas as pd
 
@@ -80,7 +81,7 @@ def summarize_ratio(df, numerator, denominator):
 def analyze(path):
     df = read_openms_peptide_csv(path)
 
-    basename = path.split("/")[-1].replace(".peptides.csv", "")
+    basename = Path(path).name.removesuffix(".peptides.csv")
 
     if basename not in EXPECTED:
         raise ValueError(f"No expected ratios defined for {basename}")
@@ -150,8 +151,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print(
             "Usage:\n"
-            "  python3 benchmark_silac_ratios.py "
-            "results/*.peptides.csv"
+            "  python3 python_scripts/analysis/benchmark_silac_ratios.py "
+            "results/PXD003327/single/*/*.peptides.csv\n"
+            "For merged mzML results, use summarize_silac_results.py instead."
         )
         sys.exit(1)
 

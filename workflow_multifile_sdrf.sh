@@ -3,9 +3,14 @@ set -euo pipefail
 
 #usage:
 #bash workflow_multifile_sdrf.sh \
-#data/mzml/* \
+#data/PXD003327/mzml \
 #db/ecoli_k12_uniprot_reviewed.fasta \
-#metadata/PXD003327.sdrf.tsv
+#metadata/PXD003327/PXD003327.sdrf.tsv
+
+# Run from the repository root. Generated files go under
+# work/<experiment_id>/mzml/, metadata/<experiment_id>/mzml/,
+# and results/<experiment_id>/mzml/. The experiment ID is the SDRF
+# filename without .sdrf.tsv. Re-running the same workflow/input reuses its paths.
 
 #Input args
 if [[ $# -ne 3 ]]; then
@@ -43,6 +48,9 @@ if [[ "$SDRF_METADATA" != *.sdrf.tsv ]]; then
     exit 1
 fi
 
+# Keep an absolute path because convert-openms runs inside the metadata output directory.
+SDRF_METADATA="$(realpath "$SDRF_METADATA")"
+
 #check for jq dependency
 command -v jq >/dev/null 2>&1 || {
     echo "ERROR: jq is required but not installed."
@@ -54,31 +62,39 @@ command -v jq >/dev/null 2>&1 || {
 DB_FILENAME="$(basename "$FASTA_DB")"
 DB_BASENAME="${DB_FILENAME%.*}"
 
-#optional
 METADATA_FILENAME="$(basename "$SDRF_METADATA")"
-METADATA_BASENAME="${METADATA_FILENAME%.sdrf.tsv}"
+EXPERIMENT_ID="${METADATA_FILENAME%.sdrf.tsv}"
 
-CENTROIDED_DIR="work/centroided"
+if [[ -z "$EXPERIMENT_ID" || "$EXPERIMENT_ID" == "." || "$EXPERIMENT_ID" == ".." ]]; then
+    echo "ERROR: SDRF filename must provide a non-empty experiment ID other than . or .." >&2
+    exit 1
+fi
+
+WORK_DIR="work/${EXPERIMENT_ID}"
+METADATA_DIR="metadata/${EXPERIMENT_ID}/work"
+RESULTS_DIR="results/${EXPERIMENT_ID}"
+
+CENTROIDED_DIR="${WORK_DIR}/centroided"
+
+mkdir -p "$WORK_DIR" "$METADATA_DIR" "$RESULTS_DIR" "$CENTROIDED_DIR"
 
 #Currently not used, but could be used for QPX output
-#QPX_DIR="results/qpx/${RAW_BASENAME}"
-
-mkdir -p work metadata results "$CENTROIDED_DIR"
+#QPX_DIR="${RESULTS_DIR}/qpx/${RAW_BASENAME}"
 
 #out experimental design.tsv and openms.tsv
 parse_sdrf validate-sdrf   --sdrf_file "$SDRF_METADATA"   --template ms-proteomics
 
 (
-    cd metadata
-    parse_sdrf convert-openms -s "$METADATA_FILENAME"
+    cd "$METADATA_DIR"
+    parse_sdrf convert-openms -s "$SDRF_METADATA"
 )
 
 #parse_sdrf convert-openms   -s $SDRF_METADATA
 
-TARGET_DECOY_DB="work/${DB_BASENAME}_target_decoy.fasta"
-EXPERIMENTAL_DESIGN="metadata/experimental_design.tsv"
-QUANTIFICATION_DESIGN="metadata/quantification_design.tsv"
-OPENMS_TSV="metadata/openms.tsv"
+TARGET_DECOY_DB="${WORK_DIR}/${DB_BASENAME}_target_decoy.fasta"
+EXPERIMENTAL_DESIGN="${METADATA_DIR}/experimental_design.tsv"
+QUANTIFICATION_DESIGN="${METADATA_DIR}/quantification_design.tsv"
+OPENMS_TSV="${METADATA_DIR}/openms.tsv"
 
 DecoyDatabase \
   -in "$FASTA_DB" \
@@ -119,7 +135,7 @@ for INPUT_MZML in "${INPUT_MZMLS[@]}"; do
     RAW_BASENAME="${RAW_FILENAME%.mzML}"
 
     CENTROIDED_MZML="${CENTROIDED_DIR}/${RAW_FILENAME}"
-    SILAC_CONFIG="metadata/silac_config_${RAW_BASENAME}.json"
+    SILAC_CONFIG="${METADATA_DIR}/silac_config_${RAW_BASENAME}.json"
 
     #echo "Found: $RAW_FILENAME"
     #echo "Found: $RAW_BASENAME"
@@ -219,7 +235,7 @@ for INPUT_MZML in "${INPUT_MZMLS[@]}"; do
     CometAdapter \
     -in "$ANALYSIS_MZML" \
     -database "$TARGET_DECOY_DB" \
-    -out "work/${RAW_BASENAME}.comet.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.comet.idXML" \
     -comet_executable /usr/share/OpenMS/THIRDPARTY/Comet/comet.exe \
     -enzyme "$ENZYME" \
     -missed_cleavages 2 \
@@ -237,70 +253,70 @@ for INPUT_MZML in "${INPUT_MZMLS[@]}"; do
     -force
 
     PeptideIndexer \
-    -in "work/${RAW_BASENAME}.comet.idXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.comet.idXML" \
     -fasta "$TARGET_DECOY_DB" \
-    -out "work/${RAW_BASENAME}.comet.indexed.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.comet.indexed.idXML" \
     -decoy_string DECOY_ \
     -decoy_string_position prefix
 
     #optional can also just use flag at indexer
     PSMFeatureExtractor \
-        -in "work/${RAW_BASENAME}.comet.indexed.idXML" \
-        -out "work/${RAW_BASENAME}.comet.features.idXML"
+        -in "${WORK_DIR}/${RAW_BASENAME}.comet.indexed.idXML" \
+        -out "${WORK_DIR}/${RAW_BASENAME}.comet.features.idXML"
 
     PercolatorAdapter \
-    -in "work/${RAW_BASENAME}.comet.features.idXML" \
-    -out "work/${RAW_BASENAME}.percolator.idXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.comet.features.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.percolator.idXML" \
     -use_subprocess true \
     -percolator_executable /usr/share/OpenMS/THIRDPARTY/Percolator/percolator
 
     #filtering PSMs
     IDFilter \
-    -in "work/${RAW_BASENAME}.percolator.idXML" \
-    -out "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.percolator.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML" \
     -score:psm 0.01
 
     FeatureFinderMultiplex \
     -in "$ANALYSIS_MZML" \
-    -out "work/${RAW_BASENAME}.ffm.featureXML" \
-    -out_multiplets "work/${RAW_BASENAME}.ffm.consensusXML" \
-    -out_blacklist "work/${RAW_BASENAME}.ffm.blacklist.mzML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.ffm.featureXML" \
+    -out_multiplets "${WORK_DIR}/${RAW_BASENAME}.ffm.consensusXML" \
+    -out_blacklist "${WORK_DIR}/${RAW_BASENAME}.ffm.blacklist.mzML" \
     -algorithm:labels "$FFM_LABELS" \
     -algorithm:max_nr_labelled_aas 2
 
     IDMapper \
-    -in "work/${RAW_BASENAME}.ffm.consensusXML" \
-    -id "work/${RAW_BASENAME}.percolator.fdr01.idXML" \
-    -out "work/${RAW_BASENAME}.mapped.consensusXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.ffm.consensusXML" \
+    -id "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.mapped.consensusXML" \
     -mz_tolerance 10 \
     -mz_reference precursor \
     -consensus:use_subelements \
     -consensus:annotate_ids_with_subelements
 
     IDConflictResolver \
-    -in "work/${RAW_BASENAME}.mapped.consensusXML" \
-    -out "work/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.mapped.consensusXML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
     -resolve_method best_score \
     -resolve_between_features off
 
     MultiplexResolver \
-    -in "work/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
-    -in_blacklist "work/${RAW_BASENAME}.ffm.blacklist.mzML" \
-    -out "work/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
-    -out_conflicts "work/${RAW_BASENAME}.conflicts.consensusXML" \
+    -in "${WORK_DIR}/${RAW_BASENAME}.id_conflict_resolved.consensusXML" \
+    -in_blacklist "${WORK_DIR}/${RAW_BASENAME}.ffm.blacklist.mzML" \
+    -out "${WORK_DIR}/${RAW_BASENAME}.multiplex_resolved.consensusXML" \
+    -out_conflicts "${WORK_DIR}/${RAW_BASENAME}.conflicts.consensusXML" \
     -algorithm:labels "$FFM_LABELS" \
     -algorithm:max_nr_labelled_aas 2
 
     FILTERED_IDS+=(
-        "work/${RAW_BASENAME}.percolator.fdr01.idXML"
+        "${WORK_DIR}/${RAW_BASENAME}.percolator.fdr01.idXML"
     )
 
     PERCOLATOR_IDS+=(
-    "work/${RAW_BASENAME}.percolator.idXML"
+    "${WORK_DIR}/${RAW_BASENAME}.percolator.idXML"
     )
 
     RESOLVED_CONSENSUS+=(
-        "work/${RAW_BASENAME}.multiplex_resolved.consensusXML"
+        "${WORK_DIR}/${RAW_BASENAME}.multiplex_resolved.consensusXML"
     )
 
 done
@@ -322,7 +338,7 @@ fi
 
 ProteinInference \
     -in "${PERCOLATOR_IDS[@]}" \
-    -out "work/experiment.proteins.idXML" \
+    -out "${WORK_DIR}/experiment.proteins.idXML" \
     -merge_runs all \
     -Merging:allow_disagreeing_settings \
     -protein_fdr true \
@@ -335,29 +351,46 @@ ProteinInference \
 
 #filtering inferred proteins
 IDFilter \
-    -in "work/experiment.proteins.idXML" \
-    -out "work/experiment.protein_groups.idXML" \
+    -in "${WORK_DIR}/experiment.proteins.idXML" \
+    -out "${WORK_DIR}/experiment.protein_groups.idXML" \
     -score:protein 0.01 \
     -remove_decoys \
     -delete_unreferenced_peptide_hits
 
 FileMerger \
     -in "${RESOLVED_CONSENSUS[@]}" \
-    -out "work/experiment.consensusXML" \
+    -out "${WORK_DIR}/experiment.consensusXML" \
     -append_method append_cols
+
+
+# AI generated description
+# ProteinQuantifier requires the Label values in the design to match the
+# local channel numbering stored in the consensusXML headers.
+#
+# The SDRF-derived experimental_design.tsv intentionally uses GLOBAL SILAC
+# channel identities (e.g. light=1, medium=2, heavy=3). A light/heavy duplex
+# therefore uses labels 1 and 3.
+#
+# FeatureFinderMultiplex stores only channels present in each run using
+# contiguous LOCAL positions. The same duplex is therefore represented as
+# light=1, heavy=2.
+#
+# Keep experimental_design.tsv unchanged as the authoritative experiment
+# metadata. Generate a derived ProteinQuantifier-specific view containing
+# the local channel numbering required to match the consensusXML.
 
 python3 python_scripts/build_quantification_design.py \
     "$EXPERIMENTAL_DESIGN" \
     "$QUANTIFICATION_DESIGN"
 
 ProteinQuantifier \
-    -in "work/experiment.consensusXML" \
-    -protein_groups "work/experiment.protein_groups.idXML" \
+    -in "${WORK_DIR}/experiment.consensusXML" \
+    -protein_groups "${WORK_DIR}/experiment.protein_groups.idXML" \
     -design "$QUANTIFICATION_DESIGN" \
     -top:include_all \
-    -peptide_out "results/experiment.peptides.csv" \
-    -out "results/experiment.proteins.csv" \
-    -mztab "results/experiment.mzTab"
+    -peptide_out "${RESULTS_DIR}/experiment.peptides.csv" \
+    -out "${RESULTS_DIR}/experiment.proteins.csv" \
+    -mztab "${RESULTS_DIR}/experiment.mzTab"
 
 #currently removed to avoid issues with QPX output, but can be re-enabled if needed
 #-out_qpx "$QPX_DIR"
