@@ -2,6 +2,7 @@
 data/
 db/
 test_datasets/
+metadata/
 
 context/
 # Generated pipeline outputs

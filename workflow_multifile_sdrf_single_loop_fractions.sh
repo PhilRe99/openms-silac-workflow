@@ -2,14 +2,14 @@
 set -euo pipefail
 
 #usage:
-#bash workflow_multifile_sdrf.sh \
+#bash workflow_multifile_sdrf_fractions.sh \
 #data/PXD003327/mzml \
 #db/ecoli_k12_uniprot_reviewed.fasta \
 #metadata/PXD003327/PXD003327.sdrf.tsv
 
 # Run from the repository root. Generated files go under
-# work/<experiment_id>/mzml/, metadata/<experiment_id>/mzml/,
-# and results/<experiment_id>/mzml/. The experiment ID is the SDRF
+# work/<experiment_id>/fractions/, metadata/<experiment_id>/fractions/,
+# and results/<experiment_id>/fractions/. The experiment ID is the SDRF
 # filename without .sdrf.tsv. Re-running the same workflow/input reuses its paths.
 
 #Input args
@@ -70,9 +70,9 @@ if [[ -z "$EXPERIMENT_ID" || "$EXPERIMENT_ID" == "." || "$EXPERIMENT_ID" == ".."
     exit 1
 fi
 
-WORK_DIR="work/${EXPERIMENT_ID}"
-METADATA_DIR="metadata/${EXPERIMENT_ID}/work"
-RESULTS_DIR="results/${EXPERIMENT_ID}"
+WORK_DIR="work/${EXPERIMENT_ID}/fractions"
+METADATA_DIR="metadata/${EXPERIMENT_ID}/fractions"
+RESULTS_DIR="results/${EXPERIMENT_ID}/fractions"
 
 CENTROIDED_DIR="${WORK_DIR}/centroided"
 
@@ -357,10 +357,12 @@ IDFilter \
     -remove_decoys \
     -delete_unreferenced_peptide_hits
 
+# File origin is provenance; fraction grouping is annotated from the design below.
 FileMerger \
     -in "${RESOLVED_CONSENSUS[@]}" \
     -out "${WORK_DIR}/experiment.consensusXML" \
-    -append_method append_cols
+    -append_method append_cols \
+    -annotate_file_origin
 
 
 # AI generated description
@@ -383,10 +385,19 @@ python3 python_scripts/build_quantification_design.py \
     "$EXPERIMENTAL_DESIGN" \
     "$QUANTIFICATION_DESIGN"
 
+# mzTab reconstructs its design from consensus headers. Preserve the original
+# merged map and add the same fraction/sample relationships used for quantification.
+echo "========== CONSENSUS DESIGN ANNOTATION =========="
+python3 python_scripts/annotate_consensus_design.py \
+    "${WORK_DIR}/experiment.consensusXML" \
+    "$QUANTIFICATION_DESIGN" \
+    "${WORK_DIR}/experiment.annotated.consensusXML"
+
 ProteinQuantifier \
-    -in "${WORK_DIR}/experiment.consensusXML" \
+    -in "${WORK_DIR}/experiment.annotated.consensusXML" \
     -protein_groups "${WORK_DIR}/experiment.protein_groups.idXML" \
     -design "$QUANTIFICATION_DESIGN" \
+    -fractions:aggregate sum \
     -top:include_all \
     -peptide_out "${RESULTS_DIR}/experiment.peptides.csv" \
     -out "${RESULTS_DIR}/experiment.proteins.csv" \

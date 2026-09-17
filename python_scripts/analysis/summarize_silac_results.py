@@ -3,9 +3,9 @@
 Summarize experiment-level SILAC ProteinQuantifier outputs.
 
 Designed for the current OpenMS SILAC prototype where:
-  - results/PXD003327/mzml/experiment.peptides.csv is the peptide-level ProteinQuantifier output
-  - results/PXD003327/mzml/experiment.proteins.csv is the protein-level ProteinQuantifier output
-  - metadata/PXD003327/mzml/quantification_design.tsv is the ProteinQuantifier-compatible design
+  - results/PXD003327/experiment.peptides.csv is the peptide-level ProteinQuantifier output
+  - results/PXD003327/experiment.proteins.csv is the protein-level ProteinQuantifier output
+  - metadata/PXD003327/work/quantification_design.tsv is the ProteinQuantifier-compatible design
 
 The script:
   1. reconstructs run/channel semantics from the quantification design,
@@ -23,18 +23,20 @@ With --plots, matplotlib is required.
 
 Paths are relative to the working directory; run from the repository root.
 --experiment-id selects the dataset (default: PXD003327).
---run selects a single-file workflow result instead of the multifile mzML result.
+--run selects a single-file workflow result instead of the multifile result.
+--fractions selects the copied workflow's fractions/ output directories.
 Explicit --peptides, --proteins, --design, and --outdir override derived paths.
 
 Example
 -------
 python3 python_scripts/analysis/summarize_silac_results.py \
-    --peptides results/PXD003327/mzml/experiment.peptides.csv \
-    --proteins results/PXD003327/mzml/experiment.proteins.csv \
-    --design metadata/PXD003327/mzml/quantification_design.tsv \
-    --outdir results/PXD003327/mzml/summary \
+    --experiment-id PXD003327 \
     --benchmark pxd003327 \
     --plots
+
+For the copied workflow:
+python3 python_scripts/analysis/summarize_silac_results.py \
+    --experiment-id PXD003327_synthetic_fractions --fractions
 """
 
 from __future__ import annotations
@@ -87,9 +89,15 @@ def parse_args() -> argparse.Namespace:
         default="PXD003327",
         help="SDRF filename without .sdrf.tsv (default: %(default)s)",
     )
-    parser.add_argument(
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument(
         "--run",
-        help="Single-file run basename without .mzML; omit for multifile mzML output",
+        help="Single-file run basename without .mzML; omit for multifile output",
+    )
+    layout.add_argument(
+        "--fractions",
+        action="store_true",
+        help="Read results and metadata from <experiment-id>/fractions/ (copied workflow)",
     )
     parser.add_argument(
         "--peptides",
@@ -125,20 +133,25 @@ def parse_args() -> argparse.Namespace:
         ):
             parser.error(f"{option} must be a non-empty basename, not a path")
 
-    relative_dir = Path(args.experiment_id)
+    results_dir = Path("results") / args.experiment_id
+    metadata_dir = Path("metadata") / args.experiment_id
     if args.run:
-        relative_dir = relative_dir / "single" / args.run
+        results_dir = results_dir / args.run
+        metadata_dir = metadata_dir / "work" / args.run
         basename = args.run
         design_name = f"quantification_design_{args.run}.tsv"
     else:
-        relative_dir = relative_dir / "mzml"
+        if args.fractions:
+            results_dir = results_dir / "fractions"
+            metadata_dir = metadata_dir / "fractions"
+        else:
+            metadata_dir = metadata_dir / "work"
         basename = "experiment"
         design_name = "quantification_design.tsv"
 
-    results_dir = Path("results") / relative_dir
     args.peptides = args.peptides or str(results_dir / f"{basename}.peptides.csv")
     args.proteins = args.proteins or str(results_dir / f"{basename}.proteins.csv")
-    args.design = args.design or str(Path("metadata") / relative_dir / design_name)
+    args.design = args.design or str(metadata_dir / design_name)
     args.outdir = args.outdir or str(Path(args.peptides).parent / "summary")
     return args
 
