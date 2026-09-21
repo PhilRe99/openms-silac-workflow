@@ -19,14 +19,14 @@ def build_quantification_design(input_design, output_design):
 
     file_rows = list(file_reader)
 
-    # Collect the labels that occur in each file.
+    #collect labels that occur in each file.
     file_labels = {}
 
     for row in file_rows:
         filename = row["Spectra_Filepath"]
         file_labels.setdefault(filename, set()).add(row["Label"])
 
-    # Convert global labels to local FFM positions.
+    #convert global labels to local FFM positions.
     local_label_maps = {}
 
     for filename, labels in file_labels.items():
@@ -38,14 +38,14 @@ def build_quantification_design(input_design, output_design):
             in enumerate(ordered_labels, start=1)
         }
 
-    # Apply the mapping.
+    #mapping
     for row in file_rows:
         filename = row["Spectra_Filepath"]
         global_label = row["Label"]
 
         row["Label"] = local_label_maps[filename][global_label]
 
-    # Write first table.
+    #first table
     with open(output_design, "w", newline="") as f:
         writer = csv.DictWriter(
             f,
@@ -57,7 +57,7 @@ def build_quantification_design(input_design, output_design):
         writer.writeheader()
         writer.writerows(file_rows)
 
-        # Preserve separator + complete second table unchanged.
+        #Preserve separator + complete second table unchanged.
         f.write("\n")
 
         for line in lines[separator + 1:]:

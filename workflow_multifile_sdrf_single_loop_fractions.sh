@@ -365,22 +365,6 @@ FileMerger \
     -annotate_file_origin
 
 
-# AI generated description
-# ProteinQuantifier requires the Label values in the design to match the
-# local channel numbering stored in the consensusXML headers.
-#
-# The SDRF-derived experimental_design.tsv intentionally uses GLOBAL SILAC
-# channel identities (e.g. light=1, medium=2, heavy=3). A light/heavy duplex
-# therefore uses labels 1 and 3.
-#
-# FeatureFinderMultiplex stores only channels present in each run using
-# contiguous LOCAL positions. The same duplex is therefore represented as
-# light=1, heavy=2.
-#
-# Keep experimental_design.tsv unchanged as the authoritative experiment
-# metadata. Generate a derived ProteinQuantifier-specific view containing
-# the local channel numbering required to match the consensusXML.
-
 python3 python_scripts/build_quantification_design.py \
     "$EXPERIMENTAL_DESIGN" \
     "$QUANTIFICATION_DESIGN"
@@ -388,6 +372,7 @@ python3 python_scripts/build_quantification_design.py \
 # mzTab reconstructs its design from consensus headers. Preserve the original
 # merged map and add the same fraction/sample relationships used for quantification.
 echo "========== CONSENSUS DESIGN ANNOTATION =========="
+
 python3 python_scripts/annotate_consensus_design.py \
     "${WORK_DIR}/experiment.consensusXML" \
     "$QUANTIFICATION_DESIGN" \
@@ -405,6 +390,5 @@ ProteinQuantifier \
 
 #currently removed to avoid issues with QPX output, but can be re-enabled if needed
 #-out_qpx "$QPX_DIR"
-#-fractions:aggregate sum
 
 echo "done"

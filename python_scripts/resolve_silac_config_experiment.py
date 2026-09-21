@@ -141,9 +141,9 @@ def map_labels_to_modifications(labels, label_channels) -> dict:
 
     return label_modifications
 
-# Builds Comet variable and binary modifications.
-# Generic variable mods use group 0.
-# Each labelled SILAC channel gets its own non-zero binary group.
+#builds Comet variable and binary modifications
+#generic variable mods use group 0
+#each labelled SILAC channel gets its own non-zero binary group
 def build_comet_binary_modifications(openms_design, label_modifications) -> list:
 
     variable_modifications = openms_design.get("VariableModifications", [])

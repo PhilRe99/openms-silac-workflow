@@ -1046,7 +1046,9 @@ def make_plots(
                 expected_points_y.append(row["expected_log2_ratio"])
 
         fig, ax = plt.subplots(figsize=(12, 6))
-        ax.boxplot(values, tick_labels=labels, showfliers=True)
+        ax.boxplot(values, showfliers=True)
+        ax.set_xticks(range(1, len(labels) + 1))
+        ax.set_xticklabels(labels)
 
         if expected_points_x:
             ax.scatter(

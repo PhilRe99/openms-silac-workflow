@@ -7,13 +7,6 @@ set -euo pipefail
 # db/ecoli_k12_uniprot_reviewed.fasta \
 # metadata/PXD039580/PXD039580.sdrf.tsv
 
-# Run from the repository root. Generated files go under
-# work/<experiment_id>, metadata/<experiment_id>,
-# and results/<experiment_id>. The experiment ID is the SDRF
-# filename without .sdrf.tsv. Re-running the same workflow/input reuses its paths.
-# The E. coli FASTA above is for a smoke test only; PXD039580 requires a human
-# FASTA for meaningful identification and quantification.
-
 #Input args
 if [[ $# -ne 3 ]]; then
     echo "Usage: $0 <RAW_directory> <database.fasta> <metadata.sdrf.tsv>" >&2
@@ -50,7 +43,7 @@ if [[ "$SDRF_METADATA" != *.sdrf.tsv ]]; then
     exit 1
 fi
 
-# Keep an absolute path because convert-openms runs inside the metadata output directory.
+#absolute path because convert-openms runs inside the metadata output directory.
 SDRF_METADATA="$(realpath "$SDRF_METADATA")"
 
 #check for jq dependency
@@ -59,8 +52,8 @@ command -v jq >/dev/null 2>&1 || {
     exit 1
 }
 
-# Check for ThermoRawFileParser. Different installations expose either the
-# .sh wrapper or the self-contained executable.
+#Check for ThermoRawFileParser. Different installations expose either the
+#.sh wrapper or the self-contained executable.
 if command -v ThermoRawFileParser.sh >/dev/null 2>&1; then
     THERMO_RAW_PARSER="ThermoRawFileParser.sh"
 elif command -v ThermoRawFileParser >/dev/null 2>&1; then
@@ -134,9 +127,8 @@ FILTERED_IDS=()
 PERCOLATOR_IDS=()
 RESOLVED_CONSENSUS=()
 
-# Resolve every source RAW named by the SDRF-derived design and convert it to
-# indexed mzML. The source RAW name remains the metadata identity; the mzML is
-# the downstream processing representation.
+#############################################################
+#AI
 for DESIGN_RAW in "${DESIGN_RAWS[@]}"; do
 
     RAW_FILENAME="$(basename "$DESIGN_RAW")"
@@ -177,18 +169,13 @@ for DESIGN_RAW in "${DESIGN_RAWS[@]}"; do
 
 done
 
+#AI
+##########################################################################################
+
 if [[ ${#INPUT_RAWS[@]} -ne ${#INPUT_MZMLS[@]} ]]; then
     echo "ERROR: Number of RAW files does not match number of converted mzML files." >&2
     exit 1
 fi
-
-echo "========== EXPERIMENT FILES =========="
-for i in "${!INPUT_RAWS[@]}"; do
-    echo "RAW:  ${INPUT_RAWS[$i]}"
-    echo "mzML: ${INPUT_MZMLS[$i]}"
-    echo
-done
-echo "======================================"
 
 for i in "${!INPUT_MZMLS[@]}"; do
 
@@ -426,22 +413,6 @@ FileMerger \
     -out "${WORK_DIR}/experiment.consensusXML" \
     -append_method append_cols
 
-
-# AI generated description
-# ProteinQuantifier requires the Label values in the design to match the
-# local channel numbering stored in the consensusXML headers.
-#
-# The SDRF-derived experimental_design.tsv intentionally uses GLOBAL SILAC
-# channel identities (e.g. light=1, medium=2, heavy=3). A light/heavy duplex
-# therefore uses labels 1 and 3.
-#
-# FeatureFinderMultiplex stores only channels present in each run using
-# contiguous LOCAL positions. The same duplex is therefore represented as
-# light=1, heavy=2.
-#
-# Keep experimental_design.tsv unchanged as the authoritative experiment
-# metadata. Generate a derived ProteinQuantifier-specific view containing
-# the local channel numbering required to match the consensusXML.
 
 python3 python_scripts/build_quantification_design_raw.py \
     "$EXPERIMENTAL_DESIGN" \

@@ -7,11 +7,6 @@ set -euo pipefail
 #db/ecoli_k12_uniprot_reviewed.fasta \
 #metadata/PXD003327/PXD003327.sdrf.tsv
 
-# Run from the repository root. Generated files go under
-# work/<experiment_id>/mzml/, metadata/<experiment_id>/mzml/,
-# and results/<experiment_id>/mzml/. The experiment ID is the SDRF
-# filename without .sdrf.tsv. Re-running the same workflow/input reuses its paths.
-
 #Input args
 if [[ $# -ne 3 ]]; then
     echo "Usage: $0 <mzML_directory> <database.fasta> <metadata.sdrf.tsv>" >&2
@@ -364,23 +359,6 @@ FileMerger \
     -append_method append_cols \
     -annotate_file_origin
 
-
-# AI generated description
-# ProteinQuantifier requires the Label values in the design to match the
-# local channel numbering stored in the consensusXML headers.
-#
-# The SDRF-derived experimental_design.tsv intentionally uses GLOBAL SILAC
-# channel identities (e.g. light=1, medium=2, heavy=3). A light/heavy duplex
-# therefore uses labels 1 and 3.
-#
-# FeatureFinderMultiplex stores only channels present in each run using
-# contiguous LOCAL positions. The same duplex is therefore represented as
-# light=1, heavy=2.
-#
-# Keep experimental_design.tsv unchanged as the authoritative experiment
-# metadata. Generate a derived ProteinQuantifier-specific view containing
-# the local channel numbering required to match the consensusXML.
-
 python3 python_scripts/build_quantification_design.py \
     "$EXPERIMENTAL_DESIGN" \
     "$QUANTIFICATION_DESIGN"
@@ -396,6 +374,7 @@ ProteinQuantifier \
     -mztab "${RESULTS_DIR}/experiment.mzTab"
 
 #currently removed to avoid issues with QPX output, but can be re-enabled if needed
+#issues due to nightly build
 #-out_qpx "$QPX_DIR"
 
 echo "done"
